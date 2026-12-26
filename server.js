@@ -1,25 +1,35 @@
 // Mini Soccer 3D server: matchmaking, private rooms, rematch, emotes, ping, heartbeat.
 const http = require("http"), crypto = require("crypto"), fs = require("fs"), path = require("path");
 const { WebSocketServer } = require("ws");
-const PORT = process.env.PORT || 8080, HOST = "0.0.0.0";
+const PORT = Number(process.env.PORT) || 8080, HOST = process.env.HOST || "0.0.0.0";
 const players = new Map(), matches = new Map(), rooms = new Map();
 let waiting = null;
 const EMOTES = ["👍", "😂", "😡", "😮", "GG"];
 const send = (ws, type, data = {}) => { if (ws.readyState === 1) ws.send(JSON.stringify({ type, ...data })); };
 
+const setCommonHeaders = (res) => {
+  res.setHeader("X-Content-Type-Options", "nosniff");
+  res.setHeader("Referrer-Policy", "no-referrer");
+  res.setHeader("X-Frame-Options", "DENY");
+  res.setHeader("Content-Security-Policy", "default-src 'self'; script-src 'self' https://cdnjs.cloudflare.com 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self' ws: wss:");
+};
+
 const server = http.createServer((req, res) => {
-  if (req.url === "/health") {
+  setCommonHeaders(res);
+  const url = (req.url || "/").split("?")[0];
+  res.setHeader("Cache-Control", url === "/health" ? "no-store" : "no-cache");
+  if (req.method === "GET" && url === "/health") {
     res.writeHead(200, { "Content-Type": "application/json" });
     return res.end(JSON.stringify({ ok: true, online: players.size, matches: matches.size }));
   }
-  if (req.url === "/" || req.url === "/index.html") {
+  if ((req.method === "GET" || req.method === "HEAD") && (url === "/" || url === "/index.html")) {
     return fs.readFile(path.join(__dirname, "index.html"), (err, data) => {
       if (err) { res.writeHead(404); return res.end(); }
       res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
-      res.end(data);
+      res.end(req.method === "HEAD" ? undefined : data);
     });
   }
-  res.writeHead(404); res.end();
+  res.writeHead(url === "/" ? 405 : 404, { "Allow": "GET" }); res.end();
 });
 const wss = new WebSocketServer({ server, path: "/match", maxPayload: 2048 });
 
@@ -62,9 +72,10 @@ wss.on("connection", (ws) => {
 
   ws.on("message", (raw) => {
     const p = players.get(id);
+    if (!p) return;
     const now = Date.now();
     if (now - p.t > 1000) { p.t = now; p.n = 0; }
-    if (++p.n > 150) return; // rate limit
+    if (++p.n > 100) return; // rate limit
     let msg; try { msg = JSON.parse(raw); } catch { return; }
     switch (msg.type) {
       case "hello":
@@ -114,5 +125,14 @@ wss.on("connection", (ws) => {
 });
 
 // drop dead connections so ghost players never block matchmaking
-setInterval(() => wss.clients.forEach((ws) => { if (!ws.isAlive) return ws.terminate(); ws.isAlive = false; ws.ping(); }), 15000);
+const heartbeat = setInterval(() => wss.clients.forEach((ws) => { if (!ws.isAlive) return ws.terminate(); ws.isAlive = false; ws.ping(); }), 15000);
+heartbeat.unref();
 server.listen(PORT, HOST, () => console.log(`Listening on ${HOST}:${PORT}`));
+
+for (const signal of ["SIGINT", "SIGTERM"]) {
+  process.once(signal, () => {
+    clearInterval(heartbeat);
+    wss.close();
+    server.close(() => process.exit(0));
+  });
+}

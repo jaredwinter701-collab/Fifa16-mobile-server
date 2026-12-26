@@ -1,7 +1,10 @@
 <!DOCTYPE html>
 <html lang="en"><head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no,viewport-fit=cover">
+<meta name="theme-color" content="#070b17">
+<meta name="description" content="A fast 1v1 3D soccer game for desktop and mobile.">
+<meta name="fifa-server-url" content="">
 <title>Mini Soccer 3D</title>
 <style>
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent;user-select:none;touch-action:none}
@@ -52,7 +55,12 @@ button{background:#2ecc71;color:#06210f;font-weight:700}button.alt{background:#2
 <script>
 if(!window.THREE){document.body.innerHTML='<p style="padding:30px">3D engine failed to load. Check your internet and reload.</p>'}
 else{
-const WS_URL='wss://fifa16-mobile-server.onrender.com/match'; // your Render server
+const SERVER_META=document.querySelector('meta[name="fifa-server-url"]');
+const CONFIGURED_WS_URL=(SERVER_META&&SERVER_META.content.trim())||window.FIFA_SERVER_URL||'';
+const LOCAL_SERVER_URL=(location.hostname==='localhost'||location.hostname==='127.0.0.1')
+ ?(location.protocol==='https:'?'wss://':'ws://')+location.host+'/match'
+ :'';
+const WS_URL=CONFIGURED_WS_URL||LOCAL_SERVER_URL;
 const W=360,H=640,PR=17,BR=9,GW=130,GH=60,DEP=30,SPD=205,GRAV=720,WINSC=7,TIME=120,S10=.1;
 const $=id=>document.getElementById(id),clamp=(v,a,b)=>Math.max(a,Math.min(b,v)),rd=Math.round;
 const toX=x=>(x-W/2)*S10,toZ=y=>(y-H/2)*S10,toY=h=>h*S10;
@@ -217,7 +225,8 @@ function interp(buf,tt){const n=buf.length;if(!n)return null;if(tt<=buf[0].t)ret
  for(let i=n-1;i>0;i--)if(buf[i-1].t<=tt){const a=buf[i-1],b=buf[i],k=(tt-a.t)/(b.t-a.t||1);return a.v.map((v,j)=>v+(b.v[j]-v)*k)}return buf[n-1].v}
 function wsSend(type,extra){if(ws&&ws.readyState===1)ws.send(JSON.stringify({type,...extra}))}
 function sendState(){wsSend('state',{data:{b:[rd(S.b.x),rd(S.b.y),rd(S.b.h)],h:[rd(S.h.x),rd(S.h.y)],s:S.s,t:Math.ceil(S.t),sd:S.sd?1:0,pu:S.pu&&[rd(S.pu.x),rd(S.pu.y)],bo:S.bo.map(v=>+v.toFixed(1)),p:S.pause>0?1:0,o:S.over?1:0,ev:S.ev}})}
-function connect(cb){if(ws&&ws.readyState===1)return cb();$('st').textContent='Connecting… (first time can take up to a minute)';
+function connect(cb){if(!WS_URL){$('st').textContent='Online play needs a WebSocket server URL. You can still play vs the bot.';return}
+ if(ws&&ws.readyState===1)return cb();$('st').textContent='Connecting… (first time can take up to a minute)';
  ws=new WebSocket(WS_URL);
  ws.onopen=()=>{lastRx=performance.now();wsSend('hello',{name:myName,color:myCol});cb()};
  ws.onmessage=ev=>{lastRx=performance.now();let m;try{m=JSON.parse(ev.data)}catch{return}handle(m)};
